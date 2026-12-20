@@ -792,8 +792,8 @@ class HomeKitBackend:
         ref = str(climate_ref or '').strip()
         if not ref:
             return
-        # Home, Away, and Sleep are named by the hub, so those rows follow the latest read.
-        # Any other comfort keeps heat/cool once they are set, including values the user typed.
+        # Home follows the hub's named target. Away and Sleep follow the live pair
+        # while that comfort is active. Any other comfort keeps heat/cool once set.
         saved = self.program_comfort_setpoints_for(str(thermostat_id)).get(ref)
         if saved is not None:
             from homekit_client.hap_apply import comfort_setpoint_key
@@ -1623,6 +1623,8 @@ class HomeKitBackend:
             return True
         if 'TEMPERATURE_COOLING_THRESHOLD' in u or 'COOL_TARGET' in u:
             return True
+        if 'TEMPERATURE_TARGET' in u and 'THRESHOLD' not in u:
+            return True
         return False
 
     def request_comfort_setpoint_query(self, node: HomeKitThermostat) -> None:
@@ -1631,6 +1633,8 @@ class HomeKitBackend:
         The 50 ms delay only merges the heat and cool events that arrive a few
         milliseconds apart. It does not guess when the thermostat has finished.
         """
+        if getattr(node, '_hk_gv3_command_in_progress', False):
+            return
         node._hk_save_comfort_from_query = True
         self._schedule_thermostat_debounced(
             node,
@@ -1639,6 +1643,8 @@ class HomeKitBackend:
         )
 
     def _run_comfort_setpoint_query(self, node: HomeKitThermostat) -> None:
+        if getattr(node, '_hk_gv3_command_in_progress', False):
+            return
         if self._ws is None:
             return
         did = str(node.device_id_hub or '').strip().lower()
@@ -1647,6 +1653,7 @@ class HomeKitBackend:
         from homekit_client.hap_apply import (
             hap_name_cooling_threshold,
             hap_name_heating_threshold,
+            hap_name_target_temperature,
         )
 
         try:
@@ -1654,6 +1661,7 @@ class HomeKitBackend:
                 did,
                 [
                     hap_name_vendor_ecobee_current_mode(),
+                    hap_name_target_temperature(),
                     hap_name_heating_threshold(),
                     hap_name_cooling_threshold(),
                 ],
@@ -1813,6 +1821,13 @@ class HomeKitBackend:
             'Some hub characteristics are not mapped to IoX drivers yet:<br/>'
             + '<br/>'.join(self._unknown_char_notice_lines),
         )
+
+    def hub_get(self, device_id: str, characteristics: List[str]) -> List[Dict[str, Any]]:
+        """Read selected hub characteristics for a thermostat hold readback."""
+        did = str(device_id or '').strip().lower()
+        if not did:
+            return []
+        return self._get_values_with_retry(did, list(characteristics or []))
 
     def hub_command(self, device_id: str, characteristic: str, value: Any) -> bool:
         did = str(device_id or '').strip().lower()

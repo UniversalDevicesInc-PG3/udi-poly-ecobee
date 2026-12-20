@@ -90,7 +90,8 @@ def comfort_setpoints_from_typed_rows(
     Optional hub-learned ``heat`` / ``cool`` per comfort from **Climate program labels** typed data.
 
     The user can type extra comforts. HomeKit may fill a blank extra once and
-    does not replace it. Home, Away, and Sleep are updated from the hub.
+    does not replace it. Home follows the hub's named target. Away and Sleep
+    follow the live pair while that comfort is active.
     """
     from climate_typed import find_thermostat_typed_row
 

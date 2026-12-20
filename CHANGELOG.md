@@ -7,6 +7,13 @@ and versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [4.2.2] - 2026-12-20
+
+### Fixed
+
+- **HomeKit Climate Type in Heat:** a custom comfort writes **Heat Setpoint** through the active target. The hub can accept the heating threshold while the thermostat stays on the previous comfort. After the hold, the plugin reads **Climate Type** and the active target before updating the node. A shared heat/cool pair, such as **Wakeup** and **Retiring** both at 71 / 78, keeps the comfort that was just commanded.
+- **Away and Sleep setpoints:** **Home** still follows the hub's named target. **Away** and **Sleep** follow the heat and cool reported while that comfort is active. The hub's named **Away** and **Sleep** targets are not copied onto those rows. After a **Sleep** command, **Climate Type** stays **Sleep** when the active heat matches **Sleep**, even if the hub still reports **Away**.
+
 ## [4.2.1] - 2026-11-14
 
 ### Fixed

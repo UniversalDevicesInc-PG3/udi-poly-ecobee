@@ -34,7 +34,7 @@ HomeKit nodes use a slimmer control set than cloud. The main schedule-related co
 
 | IoX control | Purpose |
 |-------------|---------|
-| **Climate Type** | Switch among configured comforts (Home, Away, Sleep, Smart1–Smart7, Vacation, etc.). Home / Sleep / Away use HAP hold bytes; others write cached setpoints then hold. |
+| **Climate Type** | Switch among configured comforts (Home, Away, Sleep, Smart1–Smart7, Vacation, etc.). Home / Sleep / Away use HAP hold bytes; others write the active target in **Heat** or **Cool**, or both thresholds in **Auto**, then hold. |
 | **Schedule Mode** | **Running** = resume programmed schedule (clear hold on hub); **Hold Next** / **Hold Indefinite** = IoX record only |
 
 ### HomeKit Climate Type (no cloud API)
@@ -51,16 +51,16 @@ HomeKit does **not** expose Ecobee comfort **names** (only a comfort byte plus c
    - `smart2` … `smart7` for additional custom comforts
 4. **Save** typed data — the plugin rebuilds the IoX profile and pushes it automatically; the **Climate Type** command list updates with your display names.
 
-**Home**, **Away**, and **Sleep** heat and cool are updated from the hub's named targets for those comforts. While **Schedule Mode** is a hold, the live setpoints are not copied onto those rows. For every other comfort, type **Heat** and **Cool** yourself, or leave the row blank and the plugin fills it once. Those extra-comfort values are never replaced. Comfort names and setpoints stay in place across a Node Server restart.
+**Home** heat and cool follow the hub's named **Home** target. **Away** and **Sleep** follow the heat and cool reported while that comfort is active. The hub's named **Away** and **Sleep** targets are not copied onto those rows. While **Schedule Mode** is a hold, the live setpoints are not copied onto **Home**. For every other comfort, type **Heat** and **Cool** yourself, or leave the row blank and the plugin fills it once. Those extra-comfort values are never replaced. Comfort names and setpoints stay in place across a Node Server restart. In **Heat**, a custom **Climate Type** writes the active heat target so the thermostat leaves the previous comfort.
 
 **How commands work**
 
 | Comfort kind | Behavior |
 |--------------|----------|
 | Home, Away, Sleep | Vendor hold byte only (setpoints come from the hub program). |
-| Custom (Smart1–Smart7, Vacation, …) | Plugin writes learned heat/cool to the hub, then places the hold. |
+| Custom (Smart1–Smart7, Vacation, …) | In **Heat** or **Cool**, the plugin writes the active target, then places the hold. In **Auto**, it writes both thresholds first. |
 
-If a custom comfort has no setpoints yet, type them on that row, or switch the thermostat to that comfort while the row is still blank. The plugin then reads **Climate Type**, **Heat Setpoint**, and **Cool Setpoint** together and fills one blank row. An extra comfort that already has values is left as you left it. **Home**, **Away**, and **Sleep** are updated from the hub's named targets. A hold does not replace those rows with the live setpoints. Refresh the configuration page to see a newly filled blank row.
+If a custom comfort has no setpoints yet, type them on that row, or switch the thermostat to that comfort while the row is still blank. The plugin then reads **Climate Type**, **Heat Setpoint**, and **Cool Setpoint** together and fills one blank row. An extra comfort that already has values is left as you left it. **Home** is updated from the hub's named **Home** target. **Away** and **Sleep** are updated from the setpoint reported while that comfort is active. A hold does not replace **Home** with the live setpoints. Refresh the configuration page to see a newly filled blank row.
 
 On hub connect and Node Server start, each HomeKit thermostat automatically runs a debounced hub snapshot (same as **Query**) to cache comfort setpoints for **Climate Type** commands.
 
@@ -70,7 +70,7 @@ Changing **Climate Type** or **Heat Setpoint** / **Cool Setpoint** places a hold
 
 **Climate Type status (4.1.6+):** disambiguates **Vacation**, **Away Extended**, and other temp-slot comforts using setpoint signatures (not always catalog **Smart1**).
 
-**Climate Type commands (4.1.7+):** for comforts that need explicit setpoints, the plugin writes **Heat Setpoint** / **Cool Setpoint** before the vendor hold. **Home / Away / Sleep** use the hold byte only.
+**Climate Type commands (4.1.7+):** for comforts that need explicit setpoints, the plugin writes the active target in **Heat** or **Cool**, and both thresholds in **Auto**, before the vendor hold. **Home / Away / Sleep** use the hold byte only.
 
 Full detail: **[CONFIG.md — HomeKit Climate Type](CONFIG.md#homekit-climate-type-commands-and-setpoints)** · **[docs/HOMEKIT_GV3_SETPOINTS.md](docs/HOMEKIT_GV3_SETPOINTS.md)** · **[CONFIG.md — HomeKit thermostat node](CONFIG.md#homekit-thermostat-node-drivers-and-commands)**.
 

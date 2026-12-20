@@ -30,6 +30,12 @@ def _make_node() -> HomeKitThermostat:
     node._hk_gv3_to_sp = {}
     node._hk_vendor_comfort_sp = {}
     node._configured_climate_refs = MagicMock(return_value=['home', 'away', 'sleep'])
+    node.use_celsius = False
+    node._hk_vendor_partial = {}
+    node._hk_gv3_command_in_progress = False
+    node._hk_commanded_gv3 = None
+    node._hk_last_comfort_byte = None
+    hk.hub_get = None
     return node
 
 
@@ -307,3 +313,96 @@ def test_cmd_set_gv3_temp_slot_aborts_without_known_setpoints():
 
     node._hub_write.assert_not_called()
     node.set_driver_safe.assert_not_called()
+
+
+def test_hold_setpoints_heat_mode_writes_temperature_target():
+    """In heat, a custom comfort must move TEMPERATURE_TARGET, not only the threshold."""
+    node = _make_node()
+    node.use_celsius = False
+    node._climd_write_mode = lambda: 1
+    node._heat_cool_min_span = lambda: 3.0
+    node._hub_write = MagicMock(return_value=True)
+
+    assert node._hub_write_hold_setpoints(71.0, 78.0) is True
+
+    names = [call.args[0] for call in node._hub_write.call_args_list]
+    assert names == ['TEMPERATURE_TARGET']
+
+
+def test_hold_setpoints_cool_mode_writes_temperature_target():
+    node = _make_node()
+    node.use_celsius = False
+    node._climd_write_mode = lambda: 2
+    node._heat_cool_min_span = lambda: 3.0
+    node._hub_write = MagicMock(return_value=True)
+
+    assert node._hub_write_hold_setpoints(71.0, 78.0) is True
+
+    names = [call.args[0] for call in node._hub_write.call_args_list]
+    assert names == ['TEMPERATURE_TARGET']
+
+
+def test_shared_pair_keeps_commanded_retiring():
+    """Wakeup and Retiring can share 71/78. The comfort just commanded stays selected."""
+    node = _make_node()
+    node._hk_last_comfort_byte = 3
+    node._hk_commanded_gv3 = int(climateMap['smart4'])
+    node._configured_climate_refs = MagicMock(
+        return_value=['home', 'away', 'sleep', 'smart1', 'smart4']
+    )
+    node.hk.program_comfort_setpoints_for = MagicMock(
+        return_value={'smart4': (71.0, 78.0), 'smart1': (71.0, 78.0)}
+    )
+    node._hk_sp_sig_to_gv3 = {}
+    drivers = {'CLISPH': 71.0, 'CLISPC': 78.0, 'CLIMD': 1}
+    node.getDriver = lambda driver: drivers[driver]
+    node._climd_write_mode = lambda: 1
+
+    assert node._resolve_hk_comfort_gv3() == int(climateMap['smart4'])
+
+
+def test_sleep_command_keeps_sleep_when_mode_byte_lags():
+    """Sleep can leave CURRENT_MODE at Away. The Sleep heat still keeps Climate Type."""
+    node = _make_node()
+    node._configured_climate_refs = MagicMock(return_value=['home', 'away', 'sleep'])
+    node.hk.program_comfort_setpoints_for = MagicMock(
+        return_value={'away': (67.0, 82.0), 'sleep': (68.0, 75.0)}
+    )
+    drivers = {'CLISPH': 67.0, 'CLISPC': 82.0, 'CLIMD': 1, 'GV3': 1, 'CLISMD': 0}
+    node.getDriver = lambda driver: drivers[driver]
+    node._climd_write_mode = lambda: 1
+    node.hk.hub_get = MagicMock(
+        return_value=[
+            {'characteristic': 'VENDOR_ECOBEE_CURRENT_MODE', 'value': 2},
+            {'characteristic': 'TEMPERATURE_TARGET', 'value': 20.0},
+        ]
+    )
+
+    node.cmd_set_gv3({'value': climateMap['sleep']})
+
+    node.set_driver_safe.assert_any_call('GV3', climateMap['sleep'])
+
+
+def test_named_away_sleep_targets_do_not_replace_live_rows():
+    """Named Away/Sleep targets on this hub are reversed. Live comfort rows stay."""
+    node = _make_node()
+    node.use_celsius = False
+    node._hk_vendor_partial = {}
+    node.hk.program_comfort_setpoints_for = MagicMock(
+        return_value={'away': (67.0, 82.0), 'sleep': (68.0, 75.0)}
+    )
+
+    node.remember_hk_vendor_comfort_target('away', 'heat', 20.0)
+    node.remember_hk_vendor_comfort_target('away', 'cool', 23.9)
+    node.remember_hk_vendor_comfort_target('sleep', 'heat', 19.4)
+    node.remember_hk_vendor_comfort_target('sleep', 'cool', 27.8)
+    node.hk.persist_comfort_setpoint.assert_not_called()
+
+    node._hk_last_comfort_byte = 1
+    drivers = {'CLISPH': 68.0, 'CLISPC': 75.0, 'CLIMD': 1}
+    node.getDriver = lambda driver: drivers[driver]
+    node._climd_write_mode = lambda: 1
+    node.seed_comfort_setpoints_from_query()
+    node.hk.persist_comfort_setpoint.assert_called_with(
+        '9243', 'sleep', 68.0, 75.0, device_id='dev-1'
+    )

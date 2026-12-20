@@ -47,6 +47,9 @@ class HomeKitThermostat(Node):
         # The read's mode and both setpoints are saved together when it returns.
         self._hk_save_comfort_from_query = False
         self._hk_in_comfort_query = False
+        # Hold Climate Type status until the command readback finishes.
+        self._hk_gv3_command_in_progress = False
+        self._hk_commanded_gv3: int | None = None
         self._hk_sp_sig_to_gv3: dict[tuple[float, float], int] = {}
         self._hk_gv3_to_sp: dict[int, tuple[float, float]] = {}
         self._hk_vendor_comfort_sp: dict[str, tuple[float, float]] = {}
@@ -130,6 +133,11 @@ class HomeKitThermostat(Node):
         prev = self._hk_last_comfort_byte
         byte = int(hub_byte)
         self._hk_last_comfort_byte = byte
+        if getattr(self, '_hk_gv3_command_in_progress', False):
+            try:
+                return int(float(self.getDriver('GV3')))
+            except (TypeError, ValueError):
+                return self._resolve_hk_comfort_gv3()
         saved = dict(self._hk_sp_sig_to_gv3)
         gv3 = self._resolve_hk_comfort_gv3()
         # Mode is not ordered ahead of the thresholds, and a threshold that did not
@@ -152,7 +160,11 @@ class HomeKitThermostat(Node):
         return gv3
 
     def refresh_gv3_after_hk_setpoint(self) -> None:
-        if self._hk_save_comfort_from_query or getattr(self, '_hk_in_comfort_query', False):
+        if (
+            self._hk_save_comfort_from_query
+            or getattr(self, '_hk_in_comfort_query', False)
+            or getattr(self, '_hk_gv3_command_in_progress', False)
+        ):
             return
         if getattr(self, '_hk_last_comfort_byte', None) != hap_apply.ECOBEE_HK_COMFORT_TEMP:
             return
@@ -196,6 +208,59 @@ class HomeKitThermostat(Node):
             sp_sig_to_gv3=cache_in,
         )
         self._hk_sp_sig_to_gv3 = cache
+        gv3 = self._prefer_commanded_comfort(int(hub_byte), gv3, heat, cool)
+        return gv3
+
+    def _comfort_pair_for_ref(self, ref: str) -> tuple[float, float] | None:
+        saved = self._program_comfort_sp().get(ref)
+        if saved is not None:
+            return float(saved[0]), float(saved[1])
+        from node_funcs import climateMap
+
+        cached = getattr(self, '_hk_gv3_to_sp', {}).get(int(climateMap.get(ref, -1)))
+        if cached is not None:
+            return float(cached[0]), float(cached[1])
+        return None
+
+    def _live_matches_comfort(self, ref: str, heat: float | None, cool: float | None) -> bool:
+        saved = self._comfort_pair_for_ref(ref)
+        if saved is None or heat is None:
+            return False
+        mode = self._climd_write_mode()
+        if mode in (1, 4):
+            return abs(float(heat) - float(saved[0])) < 0.6
+        if mode == 2:
+            return cool is not None and abs(float(cool) - float(saved[1])) < 0.6
+        if cool is None:
+            return False
+        return hap_apply.comfort_setpoint_key(heat, cool) == hap_apply.comfort_setpoint_key(
+            saved[0], saved[1]
+        )
+
+    def _prefer_commanded_comfort(
+        self,
+        hub_byte: int,
+        gv3: int,
+        heat: float | None,
+        cool: float | None,
+    ) -> int:
+        """Keep the comfort just commanded when the live pair is shared or the mode byte lags."""
+        from node_funcs import climateMap
+
+        commanded = getattr(self, '_hk_commanded_gv3', None)
+        if hub_byte == hap_apply.ECOBEE_HK_COMFORT_TEMP and commanded is not None:
+            ref = hap_apply.gv3_to_comfort_ref(int(commanded), self._configured_climate_refs())
+            if ref and self._live_matches_comfort(ref, heat, cool):
+                return int(commanded)
+        if hub_byte == hap_apply.gv3_to_ecobee_set_hold_schedule(int(climateMap['away'])):
+            sleep_match = self._live_matches_comfort('sleep', heat, cool)
+            away_match = self._live_matches_comfort('away', heat, cool)
+            if sleep_match and not away_match:
+                return int(climateMap['sleep'])
+            if commanded == int(climateMap['sleep']) and sleep_match:
+                return int(climateMap['sleep'])
+        if hub_byte == hap_apply.ECOBEE_HK_COMFORT_TEMP:
+            return gv3
         return gv3
 
     def _remember_hk_comfort_signature(self, gv3: int) -> None:
@@ -243,7 +308,9 @@ class HomeKitThermostat(Node):
         if heat is None or cool is None:
             return
         self._hk_vendor_comfort_sp[r] = (float(heat), float(cool))
-        if r in ('home', 'away', 'sleep') and self.hk:
+        # Home's named target matches the program. Away and Sleep named targets on this
+        # hub are reversed relative to the hold the thermostat actually applies.
+        if r == 'home' and self.hk:
             self.hk.persist_comfort_setpoint(
                 self.thermostat_id,
                 r,
@@ -261,8 +328,8 @@ class HomeKitThermostat(Node):
         """True when the current heat/cool are that comfort's program, not a hold.
 
         HomeKit does not report a hold placed on the thermostat. Schedule Mode is a hold
-        after this plugin places one. Otherwise the live drivers are the program only when
-        they match the named Home, Away, or Sleep targets. A different pair is the hold
+        after this plugin places one. Home follows the named Home target. Away and Sleep
+        follow the live pair while that comfort is active. A different Home pair is the hold
         (or a custom-comfort write that has not changed the mode byte yet).
         """
         try:
@@ -270,6 +337,8 @@ class HomeKitThermostat(Node):
                 return False
         except (TypeError, ValueError, KeyError):
             pass
+        if ref in ('away', 'sleep'):
+            return True
         vendor = getattr(self, '_hk_vendor_comfort_sp', {}).get(ref)
         if vendor is None:
             return True
@@ -309,14 +378,30 @@ class HomeKitThermostat(Node):
             self._remember_hk_comfort_signature(gv3)
             self.set_driver_safe('GV3', gv3)
             return
-        gv3 = hap_apply.ecobee_hk_comfort_to_gv3(int(byte))
-        ref = hap_apply.gv3_to_comfort_ref(int(gv3), self._configured_climate_refs())
-        if not ref:
-            return
         try:
             heat = float(self.getDriver('CLISPH'))
             cool = float(self.getDriver('CLISPC'))
         except (TypeError, ValueError):
+            heat = cool = None
+        gv3 = self._prefer_commanded_comfort(
+            int(byte),
+            hap_apply.ecobee_hk_comfort_to_gv3(int(byte)),
+            heat,
+            cool,
+        )
+        ref = hap_apply.gv3_to_comfort_ref(int(gv3), self._configured_climate_refs())
+        if not ref or heat is None or cool is None:
+            return
+        if ref in ('away', 'sleep'):
+            self._hk_gv3_to_sp[int(gv3)] = (heat, cool)
+            self.hk.persist_comfort_setpoint(
+                self.thermostat_id,
+                ref,
+                heat,
+                cool,
+                device_id=self.device_id_hub,
+            )
+            self.set_driver_safe('GV3', gv3)
             return
         if not self._live_setpoints_follow_named_comfort(ref, heat, cool):
             return
@@ -342,25 +427,26 @@ class HomeKitThermostat(Node):
     def _hub_write_hold_setpoints(self, heat: float, cool: float) -> bool:
         """Write heat/cool for a comfort hold.
 
-        Prefer thresholds. In heat or cool, Ecobee often accepts only ``TEMPERATURE_TARGET``,
-        so fall back to that when the threshold write is rejected. Values are clamped to
-        Ecobee's Celsius limits (45 °F heat is **7.2 °C**, not the **7.0** low-bias bin that
-        returns **-70410**).
+        Heat and cool follow ``TEMPERATURE_TARGET``. A threshold ack does not move that
+        target. Auto writes both thresholds. Values are clamped to Ecobee's Celsius
+        limits (45 °F heat is **7.2 °C**, not the **7.0** low-bias bin that returns
+        **-70410**).
         """
         span = self._heat_cool_min_span()
         if cool < heat + span:
             cool = heat + span
         hv = hap_apply.iox_heat_to_hap_celsius(self, heat)
         cv = hap_apply.iox_cool_to_hap_celsius(self, cool)
-        if self._hub_write(
-            hap_apply.hap_name_heating_threshold(), hv
-        ) and self._hub_write(hap_apply.hap_name_cooling_threshold(), cv):
-            return True
         m = self._climd_write_mode()
+        # Heat and cool follow TEMPERATURE_TARGET. A threshold ack does not move it.
         if m in (1, 4):
             return self._hub_write(hap_apply.hap_name_target_temperature(), hv)
         if m == 2:
             return self._hub_write(hap_apply.hap_name_target_temperature(), cv)
+        if self._hub_write(
+            hap_apply.hap_name_heating_threshold(), hv
+        ) and self._hub_write(hap_apply.hap_name_cooling_threshold(), cv):
+            return True
         return False
 
     def set_clismd(self, val: int) -> None:
@@ -515,6 +601,108 @@ class HomeKitThermostat(Node):
         if self._hub_write('TargetRelativeHumidity', int(cmd['value'])):
             self.set_driver_safe('GV1', int(cmd['value']))
 
+    def _hub_read_hold_state(self) -> dict[str, float] | None:
+        """Read mode and the active target after a hold. None means the read is unavailable."""
+        getter = getattr(self.hk, 'hub_get', None) if self.hk else None
+        if not callable(getter):
+            return None
+        try:
+            rows = getter(
+                self.device_id_hub,
+                [
+                    hap_apply.hap_name_vendor_ecobee_current_mode(),
+                    hap_apply.hap_name_target_temperature(),
+                    hap_apply.hap_name_heating_threshold(),
+                    hap_apply.hap_name_cooling_threshold(),
+                ],
+            )
+        except Exception:
+            LOGGER.debug('HomeKit %s: hold readback failed', self.address, exc_info=True)
+            return None
+        if not isinstance(rows, (list, tuple)):
+            return None
+        out: dict[str, float] = {}
+        for row in rows:
+            name = str(row.get('characteristic') or '')
+            if 'value' not in row:
+                continue
+            try:
+                val = float(row.get('value'))
+            except (TypeError, ValueError):
+                continue
+            if hap_apply.is_ecobee_current_mode_characteristic(name):
+                out['mode'] = val
+            elif name == hap_apply.hap_name_target_temperature() or name.endswith('TEMPERATURE_TARGET'):
+                out['target_c'] = val
+            elif 'HEATING_THRESHOLD' in name:
+                out['heat_c'] = val
+            elif 'COOLING_THRESHOLD' in name:
+                out['cool_c'] = val
+        return out or None
+
+    def _hold_readback_took(
+        self,
+        gv3: int,
+        hub_byte: int,
+        comfort_sp: tuple[float, float] | None,
+        state: dict[str, float],
+    ) -> bool:
+        """True when the thermostat applied the commanded comfort."""
+        from node_funcs import climateMap
+
+        mode = state.get('mode')
+        target_c = state.get('target_c')
+        target = None
+        if target_c is not None:
+            target = hap_apply.driver_st_from_hap_celsius(self.use_celsius, float(target_c))
+        ref = hap_apply.gv3_to_comfort_ref(int(gv3), self._configured_climate_refs())
+        if comfort_sp is None and ref in ('home', 'away', 'sleep'):
+            comfort_sp = self._comfort_pair_for_ref(ref)
+        if int(hub_byte) == hap_apply.ECOBEE_HK_COMFORT_TEMP:
+            if target is None or comfort_sp is None:
+                return mode is not None and int(mode) == hap_apply.ECOBEE_HK_COMFORT_TEMP
+            want = comfort_sp[1] if self._climd_write_mode() == 2 else comfort_sp[0]
+            return abs(float(target) - float(want)) < 0.6
+        if mode is not None and int(mode) == int(hub_byte):
+            return True
+        if ref in ('away', 'sleep') and target is not None and comfort_sp is not None:
+            want = comfort_sp[1] if self._climd_write_mode() == 2 else comfort_sp[0]
+            if abs(float(target) - float(want)) < 0.6:
+                return True
+        if int(gv3) == int(climateMap['home']) and mode is not None and int(mode) == 0:
+            return True
+        return False
+
+    def _apply_hold_readback(self, state: dict[str, float]) -> None:
+        mode = state.get('mode')
+        if mode is not None:
+            self._hk_last_comfort_byte = int(mode)
+        target_c = state.get('target_c')
+        if target_c is not None:
+            target = hap_apply.driver_st_from_hap_celsius(self.use_celsius, float(target_c))
+            climd = self._climd_write_mode()
+            if climd in (1, 4):
+                self.set_driver_safe('CLISPH', target)
+            elif climd == 2:
+                self.set_driver_safe('CLISPC', target)
+        heat = cool = None
+        try:
+            heat = float(self.getDriver('CLISPH'))
+            cool = float(self.getDriver('CLISPC'))
+        except (TypeError, ValueError):
+            pass
+        if mode is None:
+            return
+        gv3 = self._prefer_commanded_comfort(
+            int(mode),
+            hap_apply.ecobee_hk_comfort_to_gv3(int(mode)),
+            heat,
+            cool,
+        )
+        if int(mode) == hap_apply.ECOBEE_HK_COMFORT_TEMP:
+            gv3 = self._resolve_hk_comfort_gv3()
+        self.set_driver_safe('GV3', gv3)
+
     def cmd_set_gv3(self, cmd):
         """Climate / comfort index: maps to Ecobee ``VENDOR_ECOBEE_SET_HOLD_SCHEDULE`` on the hub."""
         try:
@@ -525,29 +713,48 @@ class HomeKitThermostat(Node):
         c = hap_apply.hap_name_vendor_ecobee_set_hold_schedule()
         hub_byte = hap_apply.gv3_to_ecobee_set_hold_schedule(v)
         comfort_sp = None
-        if hap_apply.gv3_command_needs_setpoints(v):
-            comfort_sp = self._comfort_setpoints_for_gv3_command(v)
-            if comfort_sp is None:
-                ref = hap_apply.gv3_to_comfort_ref(v, self._configured_climate_refs())
-                LOGGER.info(
-                    'HomeKit %s: GV3=%s (%s) needs comfort setpoints but none are cached yet; '
-                    'run QUERY while the stat is on this comfort, or activate it once on the Ecobee '
-                    'app so the plugin can learn heat/cool, then retry.',
-                    self.address,
-                    v,
-                    ref or '?',
-                )
+        self._hk_gv3_command_in_progress = True
+        self._hk_commanded_gv3 = v
+        try:
+            if hap_apply.gv3_command_needs_setpoints(v):
+                comfort_sp = self._comfort_setpoints_for_gv3_command(v)
+                if comfort_sp is None:
+                    ref = hap_apply.gv3_to_comfort_ref(v, self._configured_climate_refs())
+                    LOGGER.info(
+                        'HomeKit %s: GV3=%s (%s) needs comfort setpoints but none are cached yet; '
+                        'run QUERY while the stat is on this comfort, or activate it once on the Ecobee '
+                        'app so the plugin can learn heat/cool, then retry.',
+                        self.address,
+                        v,
+                        ref or '?',
+                    )
+                    return
+                if not self._hub_write_hold_setpoints(comfort_sp[0], comfort_sp[1]):
+                    return
+            if not self._hub_write(c, hub_byte):
                 return
-            if not self._hub_write_hold_setpoints(comfort_sp[0], comfort_sp[1]):
+            state = self._hub_read_hold_state()
+            if state is not None and not self._hold_readback_took(v, hub_byte, comfort_sp, state):
+                self._hk_commanded_gv3 = None
+                self._apply_hold_readback(state)
                 return
-        if self._hub_write(c, hub_byte):
             self._hk_last_comfort_byte = int(hub_byte)
             self.set_driver_safe('GV3', v)
             if comfort_sp is not None:
                 self.set_driver_safe('CLISPH', comfort_sp[0])
                 self.set_driver_safe('CLISPC', comfort_sp[1])
+            elif state is not None and state.get('target_c') is not None:
+                target = hap_apply.driver_st_from_hap_celsius(
+                    self.use_celsius, float(state['target_c'])
+                )
+                if self._climd_write_mode() in (1, 4):
+                    self.set_driver_safe('CLISPH', target)
+                elif self._climd_write_mode() == 2:
+                    self.set_driver_safe('CLISPC', target)
             self._remember_hk_comfort_signature(v)
             self._mark_hold_active(cmd)
+        finally:
+            self._hk_gv3_command_in_progress = False
 
     def cmd_set_schedule_mode(self, cmd):
         """Schedule mode: **CLISMD** 0 = resume program; 1/2 recorded locally only on HomeKit."""

@@ -443,9 +443,15 @@ def apply_characteristic_to_thermostat(
             node.set_climd(_HAP_MODE_TO_CLIMD.get(v, v))
             return True
         if 'HEATING_THRESHOLD' in norm or 'HEAT_TARGET' in norm:
+            # Heat and aux follow TEMPERATURE_TARGET. The heating threshold can stay
+            # on the previous comfort after that target has already moved.
+            if _climd_mode(node) in (1, 4):
+                return True
             node.set_clisph(driver_st_from_hap_celsius(node.use_celsius, float(value)), from_hap_c=False)
             return True
         if 'COOLING_THRESHOLD' in norm or 'COOL_TARGET' in norm:
+            if _climd_mode(node) == 2:
+                return True
             node.set_clispc(driver_st_from_hap_celsius(node.use_celsius, float(value)), from_hap_c=False)
             return True
         if (

@@ -108,6 +108,14 @@ def test_apply_temperature_target_auto_does_not_mirror_both_setpoints():
     node.set_clispc.assert_not_called()
 
 
+def test_apply_heating_threshold_heat_mode_does_not_override_target():
+    node = MagicMock()
+    node.use_celsius = False
+    node.getDriver.return_value = 1
+    assert apply_characteristic_to_thermostat(node, 'TEMPERATURE_HEATING_THRESHOLD', 21.4) is True
+    node.set_clisph.assert_not_called()
+
+
 def test_apply_temperature_target_heat_sets_heat_only():
     node = MagicMock()
     node.use_celsius = False
