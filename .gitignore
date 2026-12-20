@@ -86,3 +86,4 @@ ecobee_snapshot.txt
 ecobee_watch.txt
 .installed
 .local/
+ISSUE_7_DEVICE_FILTERING.md
