@@ -14,3 +14,4 @@ profile/nls/en_us.txt
 *.key
 *.cert
 pics/*
+ISSUE_7_DEVICE_FILTERING.md
