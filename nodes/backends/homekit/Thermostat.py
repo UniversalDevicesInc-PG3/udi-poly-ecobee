@@ -253,11 +253,12 @@ class HomeKitThermostat(Node):
             if ref and self._live_matches_comfort(ref, heat, cool):
                 return int(commanded)
         if hub_byte == hap_apply.gv3_to_ecobee_set_hold_schedule(int(climateMap['away'])):
-            sleep_match = self._live_matches_comfort('sleep', heat, cool)
-            away_match = self._live_matches_comfort('away', heat, cool)
-            if sleep_match and not away_match:
-                return int(climateMap['sleep'])
-            if commanded == int(climateMap['sleep']) and sleep_match:
+            # Sleep can leave the mode byte at Away. Only keep Sleep when that
+            # command is the one just sent. An Away hold whose pair matches the
+            # stored Sleep row must stay Away.
+            if commanded == int(climateMap['sleep']) and self._live_matches_comfort(
+                'sleep', heat, cool
+            ):
                 return int(climateMap['sleep'])
         if hub_byte == hap_apply.ECOBEE_HK_COMFORT_TEMP:
             return gv3

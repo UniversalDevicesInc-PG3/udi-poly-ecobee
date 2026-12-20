@@ -383,6 +383,27 @@ def test_sleep_command_keeps_sleep_when_mode_byte_lags():
     node.set_driver_safe.assert_any_call('GV3', climateMap['sleep'])
 
 
+def test_away_hold_stays_away_when_sleep_row_has_the_same_pair():
+    """Office Hallway Away is 64/82. A stored Sleep row of 64/82 must not rename it."""
+    node = _make_node()
+    node._hk_last_comfort_byte = 2
+    node._hk_commanded_gv3 = int(climateMap['away'])
+    node._configured_climate_refs = MagicMock(return_value=['home', 'away', 'sleep'])
+    node.hk.program_comfort_setpoints_for = MagicMock(
+        return_value={'away': (68.0, 74.0), 'sleep': (64.0, 82.0)}
+    )
+    drivers = {'CLISPH': 64.0, 'CLISPC': 82.0, 'CLIMD': 3}
+    node.getDriver = lambda driver: drivers[driver]
+    node._climd_write_mode = lambda: 3
+
+    assert node._resolve_hk_comfort_gv3() == int(climateMap['away'])
+    node.seed_comfort_setpoints_from_query()
+    node.hk.persist_comfort_setpoint.assert_called_with(
+        '9243', 'away', 64.0, 82.0, device_id='dev-1'
+    )
+    node.set_driver_safe.assert_any_call('GV3', climateMap['away'])
+
+
 def test_named_away_sleep_targets_do_not_replace_live_rows():
     """Named Away/Sleep targets on this hub are reversed. Live comfort rows stay."""
     node = _make_node()

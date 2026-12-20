@@ -7,6 +7,12 @@ and versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [4.2.3] - 2026-12-20
+
+### Fixed
+
+- **Away shown as Sleep:** an **Away** hold stays **Away** when the live heat and cool match the stored **Sleep** row. **Sleep** is kept only after a **Sleep** command if the hub still reports **Away**.
+
 ## [4.2.2] - 2026-12-20
 
 ### Fixed
