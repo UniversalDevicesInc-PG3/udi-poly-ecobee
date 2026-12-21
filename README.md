@@ -34,24 +34,21 @@ HomeKit nodes use a slimmer control set than cloud. The main schedule-related co
 
 | IoX control | Purpose |
 |-------------|---------|
-| **Climate Type** | Switch among configured comforts (Home, Away, Sleep, Smart1–Smart7, Vacation, etc.). Home / Sleep / Away use HAP hold bytes; others write the active target in **Heat** or **Cool**, or both thresholds in **Auto**, then hold. |
+| **Climate Type** | **Home**, **Away**, and **Sleep** use HAP hold bytes and the comfort already programmed on the stat. Extra comforts (**Smart1**–**Smart7**, **Vacation**, and the rest) are optional: the plugin writes the stored **Heat Setpoint** / **Cool Setpoint**, then holds. HomeKit does not sync those extra rows with the Ecobee app. See **[CONFIG.md — HomeKit extra comforts](CONFIG.md#homekit-extra-comforts)**. |
 | **Schedule Mode** | **Running** = resume programmed schedule (clear hold on hub); **Hold Next** / **Hold Indefinite** = IoX record only |
 
 ### HomeKit Climate Type (no cloud API)
 
-HomeKit does **not** expose Ecobee comfort **names** (only a comfort byte plus current heat/cool). The plugin maps comforts using **Climate program labels** typed data:
+HomeKit does **not** expose Ecobee comfort **names** (only a comfort byte plus current heat/cool). The plugin maps comforts using **Climate program labels** typed data. Full setup is in **[CONFIG.md — Set up HomeKit extra comforts](CONFIG.md#set-up-homekit-extra-comforts)**.
 
 1. Open the Ecobee Node Server → **Typed Data** → **Climate program labels**.
-2. Find your thermostat row (e.g. thermostat id `001` for node `t001`).
-3. Under nested **Comfort programs**, match each `climateRef` to your Ecobee app name:
-   - `home` → **Home**
-   - `away` → **Away**
-   - `sleep` → **Sleep**
-   - `smart1` → rename display name to your custom comfort (e.g. **Workshop**)
-   - `smart2` … `smart7` for additional custom comforts
-4. **Save** typed data — the plugin rebuilds the IoX profile and pushes it automatically; the **Climate Type** command list updates with your display names.
+2. Leave **Home**, **Away**, and **Sleep** as they are.
+3. If extra rows already have **Heat setpoint** and **Cool setpoint**, clear those two fields and set **Display name** back to **Smart1**, **Smart2**, and so on. Leave the rows in place. **Save**. A restart is not required.
+4. In the Ecobee app, put the thermostat on one extra comfort. Wait a few seconds for IoX to show the new **Heat Setpoint** and **Cool Setpoint**.
+5. Refresh the configuration page. On the extra row that was just filled, change **Display name** to the Ecobee app name. **Save**.
+6. Repeat for the next extra comfort. Each new pair fills the next blank extra row.
 
-**Home** heat and cool follow the hub's named **Home** target. **Away** and **Sleep** follow the heat and cool reported while that comfort is active. The hub's named **Away** and **Sleep** targets are not copied onto those rows. While **Schedule Mode** is a hold, the live setpoints are not copied onto **Home**. For every other comfort, type **Heat** and **Cool** yourself, or leave the row blank and the plugin fills it once. Those extra-comfort values are never replaced. Comfort names and setpoints stay in place across a Node Server restart. In **Heat**, a custom **Climate Type** writes the active heat target so the thermostat leaves the previous comfort.
+**Home** heat and cool follow the hub's named **Home** target. **Away** and **Sleep** follow the heat and cool reported while that comfort is active. The hub's named **Away** and **Sleep** targets are not copied onto those rows. While **Schedule Mode** is a hold, the live setpoints are not copied onto **Home**. Extra comfort rows are optional local copies. HomeKit does not publish those Ecobee program values, and a change in the Ecobee app is not written back to the plugin. Leave the extra row blank and the plugin fills it once, or type **Heat** and **Cool** yourself. Those extra-comfort values are never replaced. Choosing that **Climate Type** in IoX writes the stored temperatures and a **Temp** hold. The Ecobee app and the thermostat show that hold, not the comfort name. If the Ecobee app temperatures later change, the next live pair fills the next blank extra row. Saving **Climate program labels** reloads the edited values immediately, and **Climate Type** matches against those rows. Comfort names and setpoints stay in place across a Node Server restart. In **Heat**, a custom **Climate Type** writes the active heat target so the thermostat leaves the previous comfort.
 
 **How commands work**
 
@@ -60,7 +57,7 @@ HomeKit does **not** expose Ecobee comfort **names** (only a comfort byte plus c
 | Home, Away, Sleep | Vendor hold byte only (setpoints come from the hub program). |
 | Custom (Smart1–Smart7, Vacation, …) | In **Heat** or **Cool**, the plugin writes the active target, then places the hold. In **Auto**, it writes both thresholds first. |
 
-If a custom comfort has no setpoints yet, type them on that row, or switch the thermostat to that comfort while the row is still blank. The plugin then reads **Climate Type**, **Heat Setpoint**, and **Cool Setpoint** together and fills one blank row. An extra comfort that already has values is left as you left it. **Home** is updated from the hub's named **Home** target. **Away** and **Sleep** are updated from the setpoint reported while that comfort is active. A hold does not replace **Home** with the live setpoints. Refresh the configuration page to see a newly filled blank row.
+If a custom comfort has no setpoints yet, switch the thermostat to that comfort in the Ecobee app while the extra row is still blank, or type the values on that row. The plugin then reads **Climate Type**, **Heat Setpoint**, and **Cool Setpoint** together and fills one blank row. An extra comfort that already has values is left as you left it. **Home** is updated from the hub's named **Home** target. **Away** and **Sleep** are updated from the setpoint reported while that comfort is active. A hold does not replace **Home** with the live setpoints. Refresh the configuration page to see a newly filled blank row, then edit **Display name**.
 
 On hub connect and Node Server start, each HomeKit thermostat automatically runs a debounced hub snapshot (same as **Query**) to cache comfort setpoints for **Climate Type** commands.
 

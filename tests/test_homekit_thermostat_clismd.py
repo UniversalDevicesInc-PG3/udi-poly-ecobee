@@ -383,6 +383,27 @@ def test_sleep_command_keeps_sleep_when_mode_byte_lags():
     node.set_driver_safe.assert_any_call('GV3', climateMap['sleep'])
 
 
+def test_config_edit_replaces_stale_smart5_signature():
+    """Smart5 stored as 40/78 must not keep a leftover 50/85 mapping."""
+    node = _make_node()
+    node._hk_last_comfort_byte = 3
+    node._configured_climate_refs = MagicMock(
+        return_value=['home', 'away', 'sleep', 'smart1', 'smart5']
+    )
+    node.hk.program_comfort_setpoints_for = MagicMock(
+        return_value={'smart1': (50.0, 85.0), 'smart5': (40.0, 78.0)}
+    )
+    node._hk_sp_sig_to_gv3 = {(50.0, 85.0): int(climateMap['smart5'])}
+    drivers = {'CLISPH': 50.0, 'CLISPC': 85.0, 'CLIMD': 3}
+    node.getDriver = lambda driver: drivers[driver]
+    node._climd_write_mode = lambda: 3
+
+    node.reload_comfort_from_config()
+
+    assert node._resolve_hk_comfort_gv3() == int(climateMap['smart1'])
+    node.set_driver_safe.assert_any_call('GV3', climateMap['smart1'])
+
+
 def test_away_hold_stays_away_when_sleep_row_has_the_same_pair():
     """Office Hallway Away is 64/82. A stored Sleep row of 64/82 must not rename it."""
     node = _make_node()

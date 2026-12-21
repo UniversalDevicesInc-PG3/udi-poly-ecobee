@@ -172,23 +172,42 @@ class HomeKitThermostat(Node):
         self.set_driver_safe('GV3', gv3)
 
     def _bind_saved_extra_comfort_signatures(self) -> None:
-        """A stored heat/cool pair keeps that comfort. A different pair uses the next blank one."""
+        """Stored heat/cool always wins. A leftover learned pair must not keep the old row."""
         from node_funcs import climateMap
 
-        if not hasattr(self, '_hk_sp_sig_to_gv3'):
-            self._hk_sp_sig_to_gv3 = {}
-        occupied = {int(gv) for gv in self._hk_sp_sig_to_gv3.values()}
+        stored_cache: dict[tuple[float, float], int] = {}
+        occupied: set[int] = set()
+        if not hasattr(self, '_hk_gv3_to_sp'):
+            self._hk_gv3_to_sp = {}
         for ref, sp in self._program_comfort_sp().items():
             if ref in ('home', 'away', 'sleep'):
                 continue
             if ref not in climateMap:
                 continue
             gv = int(climateMap[ref])
-            if gv in occupied:
-                continue
             sig = hap_apply.comfort_setpoint_key(sp[0], sp[1])
-            self._hk_sp_sig_to_gv3[sig] = gv
+            if sig not in stored_cache:
+                stored_cache[sig] = gv
             occupied.add(gv)
+            self._hk_gv3_to_sp[gv] = (float(sp[0]), float(sp[1]))
+        learned: dict[tuple[float, float], int] = {}
+        for sig, gv in (getattr(self, '_hk_sp_sig_to_gv3', None) or {}).items():
+            gv_i = int(gv)
+            if gv_i in occupied or sig in stored_cache:
+                continue
+            learned[sig] = gv_i
+        learned.update(stored_cache)
+        self._hk_sp_sig_to_gv3 = learned
+
+    def reload_comfort_from_config(self) -> None:
+        """Rebuild Climate Type matching from the current Climate program labels."""
+        self._hk_sp_sig_to_gv3 = {}
+        self._bind_saved_extra_comfort_signatures()
+        if getattr(self, '_hk_last_comfort_byte', None) != hap_apply.ECOBEE_HK_COMFORT_TEMP:
+            return
+        if getattr(self, '_hk_gv3_command_in_progress', False):
+            return
+        self.set_driver_safe('GV3', self._resolve_hk_comfort_gv3())
 
     def _resolve_hk_comfort_gv3(self) -> int:
         self._bind_saved_extra_comfort_signatures()
@@ -322,7 +341,10 @@ class HomeKitThermostat(Node):
 
     def _program_comfort_sp(self) -> dict[str, tuple[float, float]]:
         if self.hk:
-            return self.hk.program_comfort_setpoints_for(self.thermostat_id)
+            return self.hk.program_comfort_setpoints_for(
+                self.thermostat_id,
+                device_id=self.device_id_hub,
+            )
         return {}
 
     def _live_setpoints_follow_named_comfort(self, ref: str, heat: float, cool: float) -> bool:

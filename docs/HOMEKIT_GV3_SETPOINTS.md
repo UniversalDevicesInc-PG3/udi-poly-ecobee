@@ -29,18 +29,21 @@ Comforts that share the HAP **Temp** slot (or collide with **Away** on the wire)
 | **Vendor snapshot** | Named target heat/cool for **Home**. **Away** and **Sleep** are learned from the live pair while that comfort is active |
 | **Program (cloud DISCOVER)** | Heat/cool for every configured comfort from the Ecobee API (`customData.climate_setpoints`) — optional if you use cloud |
 | **Hub-learned (HomeKit-only)** | When the stat is on a custom comfort, **QUERY** records its heat/cool, persists to ``customData.climate_setpoints``, and auto-fills **Heat** / **Cool** on the matching typed row |
-| **Typed data (read-only fields)** | **Heat** / **Cool** on each comfort row under **Climate program labels** — filled by the plugin when setpoints are learned (not manual entry) |
+| **Typed data** | **Heat setpoint** / **Cool setpoint** on each comfort row under **Climate program labels**. Extra HomeKit rows are optional local copies. The plugin fills a blank extra row once. A value already on that row is kept. |
 | **Learned signatures** | Heat/cool for **Vacation**, **Away Extended**, custom Smart slots when the stat has been on that comfort |
 
 ### HomeKit-only (no cloud API)
 
-Ecobee HomeKit exposes a named target for **Home**. **Away** and **Sleep** are learned from the live pair while that comfort is active. Custom comforts (**Working**, **Vacation**, etc.) share HAP hold byte **Temp** and need explicit heat/cool before the hold command.
+Ecobee HomeKit exposes a named target for **Home**. **Away** and **Sleep** are learned from the live pair while that comfort is active. Custom comforts (**Working**, **Vacation**, etc.) share HAP hold byte **Temp** and need explicit heat/cool before the hold command. Those extra rows are optional local copies. HomeKit does not sync them with the Ecobee app. See **CONFIG.md — HomeKit extra comforts**.
 
 Without cloud you can still command them:
 
-1. **Learn from the stat** — When the schedule or Ecobee app puts the stat on a custom comfort, run **QUERY** (or wait for the startup snapshot). The plugin caches heat/cool and writes them to typed data for later commands.
-2. **Rename comforts** — Edit **Display name** under **Climate program labels** (e.g. rename ``smart1`` to **Workshop**). Saving typed data rebuilds the IoX profile automatically.
-3. **Home** — Works from the named **Home** target on every **QUERY**. **Away** and **Sleep** are learned from the live pair while that comfort is active.
+1. **Clear extra rows** — On **Smart1**–**Smart7**, clear **Heat setpoint** and **Cool setpoint** and set **Display name** back to the catalog name. Leave the rows in place. **Save**.
+2. **Learn from the stat** — In the Ecobee app, put the thermostat on one extra comfort. Wait a few seconds, or run **Query**. The plugin fills the next blank extra row.
+3. **Rename comforts** — Edit **Display name** on that filled row to match the Ecobee app. **Save**. Repeat for the next comfort.
+4. **Home** — Works from the named **Home** target on every **Query**. **Away** and **Sleep** are learned from the live pair while that comfort is active.
+
+Choosing an extra **Climate Type** in IoX writes the stored temperatures and a **Temp** hold. The Ecobee app and the thermostat show that hold, not the comfort name. A later Ecobee app temperature change fills the next blank extra row. See **CONFIG.md — Set up HomeKit extra comforts**.
 
 Extra comforts that have **never** been active and have no manual setpoints cannot be commanded until one of the above fills the cache — HomeKit does not publish program setpoints for those comforts.
 

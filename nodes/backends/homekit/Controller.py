@@ -398,11 +398,79 @@ class HomeKitBackend:
         if data is not None:
             self.TypedData.load(data)
         try:
+            self._sync_climate_setpoints_from_typed()
+            self._reload_thermostat_comfort_from_config()
+        except Exception:
+            LOGGER.exception('HomeKit typed data comfort reload failed')
+        try:
             climates = self._profile_climates_from_typed()
             if climates:
                 self._maybe_update_profile(climates)
         except Exception:
             LOGGER.exception('HomeKit typed data profile refresh failed')
+
+    def _sync_climate_setpoints_from_typed(self) -> None:
+        """Copy Climate program labels heat/cool into customData. Typed values win."""
+        from climate_typed import find_thermostat_typed_row
+        from ecobee_program import climate_setpoints_for_storage, comfort_setpoints_from_typed_rows
+
+        rows = self._typed_list(TYPED_CLIMATE_PROGRAMS)
+        if not rows:
+            return
+        raw = self.Data.get('climate_setpoints')
+        all_sp: Dict[str, Dict[str, Dict[str, float]]] = {}
+        if isinstance(raw, dict):
+            all_sp = {str(k): dict(v) if isinstance(v, dict) else {} for k, v in raw.items()}
+        changed = False
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            tid = str(row.get('thermostat_id', '') or '').strip()
+            did = str(row.get('device_id', '') or '').strip().lower() or None
+            if not tid:
+                node = self._thermostat_by_device.get(did or '')
+                tid = str(getattr(node, 'thermostat_id', '') or '').strip()
+            if not tid:
+                continue
+            typed_sp = comfort_setpoints_from_typed_rows(rows, tid, device_id=did)
+            if not typed_sp:
+                found = find_thermostat_typed_row(rows, thermostat_id=tid, device_id=did)
+                if not found:
+                    continue
+            block = dict(all_sp.get(tid) or {})
+            climates = row.get('climates') if isinstance(row.get('climates'), list) else []
+            typed_refs = set()
+            for entry in climates:
+                if not isinstance(entry, dict):
+                    continue
+                ref = str(entry.get('climateRef', '') or entry.get('ref', '') or '').strip()
+                if ref:
+                    typed_refs.add(ref)
+            for ref in typed_refs:
+                if ref in ('home', 'away', 'sleep'):
+                    if ref in typed_sp:
+                        stored = climate_setpoints_for_storage({ref: typed_sp[ref]})[ref]
+                        if block.get(ref) != stored:
+                            block[ref] = stored
+                            changed = True
+                    continue
+                if ref in typed_sp:
+                    stored = climate_setpoints_for_storage({ref: typed_sp[ref]})[ref]
+                    if block.get(ref) != stored:
+                        block[ref] = stored
+                        changed = True
+                elif ref in block:
+                    del block[ref]
+                    changed = True
+            all_sp[tid] = block
+        if changed:
+            self.Data['climate_setpoints'] = all_sp
+
+    def _reload_thermostat_comfort_from_config(self) -> None:
+        for node in list(self._thermostat_by_device.values()):
+            reload = getattr(node, 'reload_comfort_from_config', None)
+            if callable(reload):
+                reload()
 
     def handler_log_level(self, level):
         lvl = level.get('level', 10) if isinstance(level, dict) else 10
@@ -756,13 +824,17 @@ class HomeKitBackend:
         )
         return [str(c.get('ref', '') or '').strip() for c in climates if str(c.get('ref', '') or '').strip()]
 
-    def program_comfort_setpoints_for(self, thermostat_id: str) -> Dict[str, Tuple[float, float]]:
+    def program_comfort_setpoints_for(
+        self,
+        thermostat_id: str,
+        device_id: Optional[str] = None,
+    ) -> Dict[str, Tuple[float, float]]:
         """
         Heat/cool per ``climateRef`` for HomeKit comfort commands.
 
         Merges (lowest → highest priority): hub-learned cache persisted in ``customData``,
-        then optional ``heat`` / ``cool`` on **Climate program labels** typed rows (auto-filled
-        when the plugin learns setpoints from the hub).
+        then ``heat`` / ``cool`` on **Climate program labels**. Typed values win, including
+        values the user edits after the plugin first learned a pair.
         """
         from ecobee_program import (
             climate_setpoints_from_stored,
@@ -773,7 +845,11 @@ class HomeKitBackend:
         tid = str(thermostat_id)
         return merge_comfort_setpoint_maps(
             climate_setpoints_from_stored(self.Data, tid),
-            comfort_setpoints_from_typed_rows(self._typed_list(TYPED_CLIMATE_PROGRAMS), tid),
+            comfort_setpoints_from_typed_rows(
+                self._typed_list(TYPED_CLIMATE_PROGRAMS),
+                tid,
+                device_id=device_id,
+            ),
         )
 
     def persist_comfort_setpoint(
@@ -794,7 +870,10 @@ class HomeKitBackend:
             return
         # Home follows the hub's named target. Away and Sleep follow the live pair
         # while that comfort is active. Any other comfort keeps heat/cool once set.
-        saved = self.program_comfort_setpoints_for(str(thermostat_id)).get(ref)
+        saved = self.program_comfort_setpoints_for(
+            str(thermostat_id),
+            device_id=device_id,
+        ).get(ref)
         if saved is not None:
             from homekit_client.hap_apply import comfort_setpoint_key
 

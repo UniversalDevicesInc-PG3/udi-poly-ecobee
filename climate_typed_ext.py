@@ -45,9 +45,10 @@ def climate_typed_params_section_with_learned_setpoints() -> Dict[str, Any]:
         )
     section['desc'] = (
         'Friendly comfort names per thermostat. Cloud fills names from the Ecobee API on '
-        'DISCOVER. On HomeKit, edit **Display name** to match your Ecobee app (e.g. rename '
-        '``smart1`` to **Workshop**). **Heat** / **Cool** are updated automatically when the '
-        'plugin learns setpoints from a hub snapshot.'
+        'DISCOVER. On HomeKit, **Home**, **Away**, and **Sleep** can be commanded directly. '
+        'Extra rows are optional local copies. Clear **Heat setpoint** and **Cool setpoint** '
+        'on the extra rows, Save, put the thermostat on one Ecobee comfort at a time, then '
+        'edit **Display name**. See CONFIG.md.'
     )
     return section
 

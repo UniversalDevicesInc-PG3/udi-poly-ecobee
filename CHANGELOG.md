@@ -7,6 +7,16 @@ and versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [4.2.4] - 2026-12-20
+
+### Fixed
+
+- **HomeKit Climate Type after a config edit:** saving **Heat setpoint** and **Cool setpoint** on **Climate program labels** reloads those values and rebuilds **Climate Type** matching. A leftover learned pair, such as **Smart5** still matching 50 / 85 after the row was changed to 40 / 78, is dropped.
+
+### Changed
+
+- **HomeKit extra comforts:** **CONFIG.md** and **README.md** now state that **Home**, **Away**, and **Sleep** can be commanded directly, and that **Smart1**–**Smart7**, **Vacation**, **Away Extended**, and the other extra rows are optional local copies. HomeKit does not sync those rows with the Ecobee app. Setup is: clear the extra **Heat setpoint** and **Cool setpoint** values, **Save**, put the thermostat on one Ecobee comfort at a time, then edit **Display name**. Choosing that **Climate Type** in IoX places a temperature hold. The Ecobee app and the thermostat do not show that comfort name. A later Ecobee app temperature change fills the next blank extra row.
+
 ## [4.2.3] - 2026-12-20
 
 ### Fixed
